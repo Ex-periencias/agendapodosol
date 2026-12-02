@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Confirmar Cita — AgendaPodoSol</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <main class="login-screen">
+    <section class="login-card confirm-card" aria-live="polite">
+      <div class="login-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a7 7 0 0 0-7 7c0 3.5 2 6 3 9 .5 1.5 1.5 4 4 4s3.5-2.5 4-4c1-3 3-5.5 3-9a7 7 0 0 0-7-7z"/>
+            <path d="M9 10h6"/>
+            <path d="M12 7v6"/>
+          </svg>
+        </div>
+        <div>
+          <h1 id="confirm-clinic-name">AgendaPodoSol</h1>
+          <p class="muted">Confirmación de Cita</p>
+        </div>
+      </div>
+
+      <div id="confirm-content" class="stack-md">
+        <div class="empty-state" style="padding: 1.5rem 0;">
+          Cargando información de tu cita...
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/confirmar.js"></script>
+</body>
+</html>
