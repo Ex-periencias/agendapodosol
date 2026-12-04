@@ -9,11 +9,79 @@ import {
   toLocalDateInput,
 } from '../utils.js';
 
+const MAX_IMAGE_DIMENSION = 1280;
+const WEBP_QUALITY = 0.75;
+
 function sanitizeFileName(name) {
-  return String(name || 'foto.jpg')
+  return String(name || 'foto')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+function buildWebpFileName(name) {
+  const withoutExt = String(name || 'foto').replace(/\.[^.]+$/, '');
+  const cleanBase = sanitizeFileName(withoutExt).replace(/^\.+|\.+$/g, '') || 'foto';
+  return `${cleanBase}.webp`;
+}
+
+/**
+ * Redimensiona proporcionalmente una imagen para que su lado más largo sea
+ * de máximo 1280px y la convierte a formato image/webp con calidad 0.75.
+ */
+async function optimizeImageToWebp(file, maxDimension = MAX_IMAGE_DIMENSION, quality = WEBP_QUALITY) {
+  if (!(file instanceof Blob)) {
+    throw new Error('Archivo de imagen no válido.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error(`No se pudo leer la imagen "${file.name || 'archivo'}".`));
+      image.src = objectUrl;
+    });
+
+    let width = img.naturalWidth || img.width;
+    let height = img.naturalHeight || img.height;
+    if (!width || !height) {
+      throw new Error(`La imagen "${file.name || 'archivo'}" tiene dimensiones inválidas.`);
+    }
+
+    if (width > maxDimension || height > maxDimension) {
+      if (width >= height) {
+        height = Math.max(1, Math.round((height * maxDimension) / width));
+        width = maxDimension;
+      } else {
+        width = Math.max(1, Math.round((width * maxDimension) / height));
+        height = maxDimension;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No se pudo inicializar el lienzo para optimizar la imagen.');
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise((resolve) => {
+      canvas.toBlob((result) => resolve(result), 'image/webp', quality);
+    });
+    if (!blob) {
+      throw new Error(`No se pudo convertir "${file.name || 'la imagen'}" a formato WebP.`);
+    }
+
+    return blob;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export async function renderHistorial(container, params = new URLSearchParams()) {
@@ -249,8 +317,14 @@ export async function renderHistorial(container, params = new URLSearchParams())
               </div>
               <div class="form-group">
                 <label for="evo-fotos">Fotografías clínicas (múltiples)</label>
-                <input type="file" id="evo-fotos" accept="image/*" multiple />
-                <span class="text-xs muted">Se guardan de forma privada en Storage (<code>expedientes-fotos</code>).</span>
+                <div class="actions-cell">
+                  <button type="button" id="btn-evo-galeria" class="btn btn-outline btn-sm">Elegir de galería</button>
+                  <button type="button" id="btn-evo-camara" class="btn btn-outline btn-sm">Tomar foto</button>
+                </div>
+                <input type="file" id="evo-fotos" class="sr-only" accept="image/*" multiple />
+                <input type="file" id="evo-fotos-camara" class="sr-only" accept="image/*" capture="environment" />
+                <div id="evo-fotos-preview" class="photo-preview-list hidden"></div>
+                <span class="text-xs muted">Se redimensionan a máx. 1280px en WebP y se guardan en Storage (<code>expedientes-fotos</code>).</span>
               </div>
             </div>
 
@@ -343,7 +417,63 @@ export async function renderHistorial(container, params = new URLSearchParams())
       showToast('Ficha podológica actualizada.', 'success');
     });
 
-    // Guardar evolución y subir fotos
+    // Cola de fotos (galería + cámara móvil) con previsualización
+    const galleryInput = contentEl.querySelector('#evo-fotos');
+    const cameraInput = contentEl.querySelector('#evo-fotos-camara');
+    const previewListEl = contentEl.querySelector('#evo-fotos-preview');
+    const pendingPhotos = [];
+
+    function renderPendingPhotos() {
+      if (pendingPhotos.length === 0) {
+        previewListEl.innerHTML = '';
+        previewListEl.classList.add('hidden');
+        return;
+      }
+      previewListEl.classList.remove('hidden');
+      previewListEl.innerHTML = pendingPhotos.map((item, idx) => `
+        <div class="photo-preview-item" title="${escapeHtml(item.file.name || 'Foto')}">
+          <img src="${item.previewUrl}" alt="Vista previa ${idx + 1}" />
+          <button type="button" class="photo-preview-remove" data-index="${idx}" aria-label="Quitar foto">&times;</button>
+        </div>
+      `).join('');
+
+      previewListEl.querySelectorAll('.photo-preview-remove').forEach((removeBtn) => {
+        removeBtn.addEventListener('click', () => {
+          const idx = Number(removeBtn.dataset.index);
+          const [removed] = pendingPhotos.splice(idx, 1);
+          if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+          renderPendingPhotos();
+        });
+      });
+    }
+
+    function enqueuePhotoFiles(fileList) {
+      const files = Array.from(fileList || []);
+      for (const file of files) {
+        if (file.type && !file.type.startsWith('image/')) {
+          showToast(`"${file.name}" no es una imagen válida.`, 'warning');
+          continue;
+        }
+        pendingPhotos.push({
+          file,
+          previewUrl: URL.createObjectURL(file),
+        });
+      }
+      renderPendingPhotos();
+    }
+
+    contentEl.querySelector('#btn-evo-galeria').addEventListener('click', () => galleryInput.click());
+    contentEl.querySelector('#btn-evo-camara').addEventListener('click', () => cameraInput.click());
+    galleryInput.addEventListener('change', () => {
+      enqueuePhotoFiles(galleryInput.files);
+      galleryInput.value = '';
+    });
+    cameraInput.addEventListener('change', () => {
+      enqueuePhotoFiles(cameraInput.files);
+      cameraInput.value = '';
+    });
+
+    // Guardar evolución y subir fotos optimizadas en WebP
     contentEl.querySelector('#evolucion-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = contentEl.querySelector('#evo-save-btn');
@@ -351,18 +481,26 @@ export async function renderHistorial(container, params = new URLSearchParams())
       btn.textContent = 'Guardando...';
 
       try {
-        const files = Array.from(contentEl.querySelector('#evo-fotos').files || []);
         const uploadedPaths = [];
 
-        for (const file of files) {
-          const storagePath = `${selectedId}/${Date.now()}_${sanitizeFileName(file.name)}`;
+        for (let i = 0; i < pendingPhotos.length; i += 1) {
+          const { file } = pendingPhotos[i];
+          btn.textContent = `Optimizando y subiendo (${i + 1}/${pendingPhotos.length})...`;
+          const webpBlob = await optimizeImageToWebp(file);
+          const webpName = buildWebpFileName(file.name);
+          const storagePath = `${selectedId}/${Date.now()}_${i}_${webpName}`;
           const { error: upErr } = await supabase.storage
             .from('expedientes-fotos')
-            .upload(storagePath, file, { upsert: false });
+            .upload(storagePath, webpBlob, {
+              upsert: false,
+              cacheControl: '31536000',
+              contentType: 'image/webp',
+            });
           if (upErr) throw upErr;
           uploadedPaths.push(storagePath);
         }
 
+        btn.textContent = 'Guardando evolución...';
         const payload = {
           paciente_id: selectedId,
           podologo_id: contentEl.querySelector('#evo-podologo').value,
@@ -378,6 +516,11 @@ export async function renderHistorial(container, params = new URLSearchParams())
 
         const { error: insErr } = await supabase.from('evoluciones_clinicas').insert(payload);
         if (insErr) throw insErr;
+
+        pendingPhotos.forEach((item) => {
+          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        });
+        pendingPhotos.length = 0;
 
         showToast('Evolución clínica registrada.', 'success');
         activeTab = 'evoluciones';
