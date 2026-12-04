@@ -177,8 +177,10 @@ function renderCita(client, token, cita, state = {}) {
     });
 
     if (error) {
+      console.error('Error al actualizar cita por token:', error);
+      const codeSuffix = error.code ? ` (Código: ${error.code})` : '';
       renderCita(client, token, cita, {
-        errorMsg: 'No se pudo actualizar tu cita. Intenta de nuevo o comunícate con la clínica.',
+        errorMsg: `No se pudo actualizar tu cita. Intenta de nuevo o comunícate con la clínica.${codeSuffix}`,
       });
       return;
     }
