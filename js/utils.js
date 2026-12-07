@@ -191,7 +191,122 @@ export function buildConfirmCitaUrl(token) {
   return url.toString();
 }
 
-/** Reemplaza variables de plantilla {paciente}, {fecha}, {hora}, {podologo}, {clinica}, {link_confirmacion}. */
+export const WHATSAPP_TEMPLATE_VARS = [
+  '{paciente}',
+  '{fecha}',
+  '{hora}',
+  '{podologo}',
+  '{clinica}',
+  '{link_confirmacion}',
+  '{direccion}',
+  '{horario}',
+  '{telefono_clinica}',
+  '{total}',
+];
+
+export const WHATSAPP_TEMPLATE_CATALOG = [
+  {
+    key: 'solicitud_confirmacion',
+    label: 'Solicitud de confirmación',
+    category: 'Citas y Seguimiento',
+    storageField: 'plantilla_recordatorio',
+    autoAppendConfirmLink: true,
+    defaultText: 'Hola {paciente}, te recordamos tu cita en {clinica} el {fecha} a las {hora} con {podologo}. Confirma o cancela tu cita aquí: {link_confirmacion}',
+  },
+  {
+    key: 'cita_confirmada',
+    label: 'Cita confirmada',
+    category: 'Citas y Seguimiento',
+    storageField: 'plantilla_confirmacion',
+    defaultText: 'Hola {paciente}, confirmamos tu cita en {clinica} para el {fecha} a las {hora} con {podologo}. ¡Te esperamos!',
+  },
+  {
+    key: 'cita',
+    label: 'Cita',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, tu cita en {clinica} quedó agendada para el {fecha} a las {hora} con {podologo}.',
+  },
+  {
+    key: 'cita_aviso',
+    label: 'Cita aviso',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, te enviamos un aviso respecto a tu cita del {fecha} a las {hora} en {clinica}.',
+  },
+  {
+    key: 'cita_adelantar',
+    label: 'Cita adelantar',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, se liberó un horario antes para tu cita del {fecha} en {clinica}. ¿Te gustaría adelantarla?',
+  },
+  {
+    key: 'cita_espera',
+    label: 'Cita espera',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, te tenemos en lista de espera en {clinica}. En cuanto se libere un espacio te avisamos por este medio.',
+  },
+  {
+    key: 'aviso_reagendar',
+    label: 'Aviso de reagendar',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, necesitamos reagendar tu cita del {fecha} a las {hora} en {clinica}. Indícanos qué horario te funciona mejor.',
+  },
+  {
+    key: 'cancelacion',
+    label: 'Cancelación',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, tu cita del {fecha} a las {hora} en {clinica} ha sido cancelada. Cuando gustes reagendar, escríbenos al {telefono_clinica}.',
+  },
+  {
+    key: 'no_confirmo',
+    label: 'No confirmó',
+    category: 'Citas y Seguimiento',
+    defaultText: 'Hola {paciente}, no recibimos confirmación para tu cita del {fecha} a las {hora} en {clinica}. Avísanos si deseas conservarla o reagendar.',
+  },
+  {
+    key: 'cuenta_bbva',
+    label: 'Cuenta BBVA',
+    category: 'Cuentas y Pagos',
+    defaultText: 'Hola {paciente}, te compartimos los datos de transferencia BBVA de {clinica}:\nBanco: BBVA\nCLABE: [COMPLETAR CLABE]\nTitular: [COMPLETAR TITULAR]',
+  },
+  {
+    key: 'cuenta_bnmx',
+    label: 'Cuenta Bnmx',
+    category: 'Cuentas y Pagos',
+    defaultText: 'Hola {paciente}, te compartimos los datos de transferencia Banamex de {clinica}:\nBanco: Citibanamex\nCLABE: [COMPLETAR CLABE]\nTitular: [COMPLETAR TITULAR]',
+  },
+  {
+    key: 'cuenta_mp',
+    label: 'Cuenta MP',
+    category: 'Cuentas y Pagos',
+    defaultText: 'Hola {paciente}, te compartimos los datos de Mercado Pago de {clinica}:\nCLABE / Alias: [COMPLETAR DATOS]\nTitular: [COMPLETAR TITULAR]',
+  },
+  {
+    key: 'evaluacion_servicio',
+    label: 'Evaluación del servicio',
+    category: 'Información y Otros',
+    defaultText: 'Hola {paciente}, gracias por visitarnos en {clinica}. Nos ayudaría mucho conocer tu opinión sobre nuestro servicio: [PEGAR ENLACE]',
+  },
+  {
+    key: 'publicidad',
+    label: 'Publicidad',
+    category: 'Información y Otros',
+    defaultText: 'Hola {paciente}, en {clinica} tenemos promociones y cuidados especiales para tus pies. Horario de atención: {horario}.',
+  },
+  {
+    key: 'quiropractico',
+    label: 'Quiropráctico',
+    category: 'Información y Otros',
+    defaultText: 'Hola {paciente}, en {clinica} también contamos con servicio quiropráctico. Si deseas información o agendar valoración, respóndenos por aquí.',
+  },
+  {
+    key: 'ubicacion',
+    label: 'Ubicación',
+    category: 'Información y Otros',
+    defaultText: 'Hola {paciente}, nuestra ubicación en {clinica} es: {direccion}. Horario: {horario}.',
+  },
+];
+
+/** Reemplaza variables de plantilla en mensajes de WhatsApp. */
 export function interpolateTemplate(template, vars = {}) {
   return String(template || '')
     .replace(/\{paciente\}/g, vars.paciente ?? '')
@@ -199,7 +314,52 @@ export function interpolateTemplate(template, vars = {}) {
     .replace(/\{hora\}/g, vars.hora ?? '')
     .replace(/\{podologo\}/g, vars.podologo ?? '')
     .replace(/\{clinica\}/g, vars.clinica ?? '')
-    .replace(/\{link_confirmacion\}/g, vars.link_confirmacion ?? '');
+    .replace(/\{link_confirmacion\}/g, vars.link_confirmacion ?? '')
+    .replace(/\{direccion\}/g, vars.direccion ?? '')
+    .replace(/\{horario\}/g, vars.horario ?? '')
+    .replace(/\{telefono_clinica\}/g, vars.telefono_clinica ?? '')
+    .replace(/\{total\}/g, vars.total ?? '');
+}
+
+/** Obtiene el texto configurado de una plantilla WhatsApp (o su texto sugerido). */
+export function getWhatsAppTemplateText(config, key) {
+  const meta = WHATSAPP_TEMPLATE_CATALOG.find((item) => item.key === key);
+  if (!meta) return '';
+  const raw = meta.storageField
+    ? config?.[meta.storageField]
+    : config?.plantillas_extra?.[key];
+  return typeof raw === 'string' && raw.trim() !== '' ? raw : meta.defaultText;
+}
+
+/** Compone el mensaje final de WhatsApp para una cita según la plantilla seleccionada. */
+export function buildWhatsAppMessageForCita({ config, key, paciente, podologo, cita }) {
+  const meta = WHATSAPP_TEMPLATE_CATALOG.find((item) => item.key === key);
+  const template = getWhatsAppTemplateText(config, key);
+  const confirmLink = buildConfirmCitaUrl(cita?.token_confirmacion);
+  const totalText = Number(cita?.total) > 0 ? formatMoney(cita.total) : '';
+
+  let msg = interpolateTemplate(template, {
+    paciente: paciente?.nombre_completo || '',
+    fecha: cita?.inicio ? formatDate(cita.inicio) : '',
+    hora: cita?.inicio ? formatTime(cita.inicio) : '',
+    podologo: podologo?.nombre_completo || '',
+    clinica: config?.nombre_clinica || 'Clínica Podológica',
+    link_confirmacion: confirmLink,
+    direccion: config?.direccion || '',
+    horario: config?.horario_texto || '',
+    telefono_clinica: config?.telefono_clinica || '',
+    total: totalText,
+  }).trim();
+
+  if (
+    meta?.autoAppendConfirmLink &&
+    confirmLink &&
+    !String(template || '').includes('{link_confirmacion}')
+  ) {
+    msg = `${msg}\n\nConfirma o cancela tu cita aquí: ${confirmLink}`.trim();
+  }
+
+  return msg;
 }
 
 let cachedClinicConfig = null;
@@ -221,8 +381,9 @@ export async function getClinicConfig(forceRefresh = false) {
     direccion: '',
     telefono_clinica: '',
     horario_texto: '',
-    plantilla_recordatorio: 'Hola {paciente}, te recordamos tu cita en {clinica} el {fecha} a las {hora} con {podologo}. Confirma o cancela tu cita aquí: {link_confirmacion}',
-    plantilla_confirmacion: 'Hola {paciente}, confirmamos tu cita en {clinica} para el {fecha} a las {hora} con {podologo}.',
+    plantilla_recordatorio: WHATSAPP_TEMPLATE_CATALOG[0].defaultText,
+    plantilla_confirmacion: WHATSAPP_TEMPLATE_CATALOG[1].defaultText,
+    plantillas_extra: {},
   };
   return cachedClinicConfig;
 }
