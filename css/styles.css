@@ -1287,3 +1287,30 @@ tbody tr:hover {
   justify-content: center;
   padding: 0;
 }
+
+/* Selector de plantillas WhatsApp en Agenda */
+.wa-category-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.wa-category-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.wa-options-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.wa-option-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
