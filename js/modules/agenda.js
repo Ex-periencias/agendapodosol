@@ -1,6 +1,7 @@
 import { supabase, isAdmin, getCurrentProfile } from '../supabase-client.js';
 import {
-  buildConfirmCitaUrl,
+  WHATSAPP_TEMPLATE_CATALOG,
+  buildWhatsAppMessageForCita,
   buildWhatsAppUrl,
   closeModal,
   escapeHtml,
@@ -11,7 +12,6 @@ import {
   formatTime,
   getClinicConfig,
   getDateRangeBounds,
-  interpolateTemplate,
   openModal,
   showToast,
   toLocalDateInput,
@@ -108,35 +108,128 @@ export async function renderAgenda(container) {
     podologos.map((p, idx) => [p.id, POD_COLORS[idx % POD_COLORS.length]])
   );
 
-  function buildWhatsAppLinkForCita(cita) {
-    if (!admin) return null;
+  function canSendWhatsApp(cita) {
+    if (!admin) return false;
     const pac = pacientesMap.get(cita.paciente_id);
-    if (!pac?.telefono) return null;
-    const pod = podologosMap.get(cita.podologo_id);
-    const isConfirmed = cita.estatus === 'confirmada';
-    const template = isConfirmed
-      ? clinicConfig?.plantilla_confirmacion
-      : clinicConfig?.plantilla_recordatorio;
-    const confirmLink = buildConfirmCitaUrl(cita.token_confirmacion);
-    let msg = interpolateTemplate(template, {
-      paciente: pac.nombre_completo,
-      fecha: formatDate(cita.inicio),
-      hora: formatTime(cita.inicio),
-      podologo: pod?.nombre_completo || '',
-      clinica: clinicConfig?.nombre_clinica || 'Clínica Podológica',
-      link_confirmacion: confirmLink,
-    }).trim();
+    return Boolean(buildWhatsAppUrl(pac?.telefono));
+  }
 
-    if (
-      !isConfirmed &&
-      cita.estatus === 'agendada' &&
-      confirmLink &&
-      !String(template || '').includes('{link_confirmacion}')
-    ) {
-      msg = `${msg}\n\nConfirma o cancela tu cita aquí: ${confirmLink}`.trim();
+  function getDefaultWhatsAppKey(cita) {
+    if (cita.estatus === 'confirmada') return 'cita_confirmada';
+    if (cita.estatus === 'cancelada') return 'cancelacion';
+    if (cita.estatus === 'no_asistio') return 'no_confirmo';
+    return 'solicitud_confirmacion';
+  }
+
+  function openWhatsAppSelectorModal(cita, { fromDetailModal = false } = {}) {
+    const pac = pacientesMap.get(cita.paciente_id);
+    const pod = podologosMap.get(cita.podologo_id);
+    if (!admin || !pac?.telefono || !buildWhatsAppUrl(pac.telefono)) {
+      showToast('El paciente no tiene un número de teléfono válido para WhatsApp.', 'warning');
+      return;
     }
 
-    return buildWhatsAppUrl(pac.telefono, msg);
+    const groups = new Map();
+    for (const item of WHATSAPP_TEMPLATE_CATALOG) {
+      if (!groups.has(item.category)) groups.set(item.category, []);
+      groups.get(item.category).push(item);
+    }
+
+    let selectedKey = getDefaultWhatsAppKey(cita);
+    const initialMsg = buildWhatsAppMessageForCita({
+      config: clinicConfig,
+      key: selectedKey,
+      paciente: pac,
+      podologo: pod,
+      cita,
+    });
+    const initialHref = buildWhatsAppUrl(pac.telefono, initialMsg) || '#';
+
+    openModal(
+      `Enviar WhatsApp — ${pac.nombre_completo}`,
+      `
+        <div class="stack-md">
+          <div class="summary-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+            <div>
+              <strong>${escapeHtml(pac.nombre_completo)}</strong>
+              <span class="text-sm muted">(${escapeHtml(pac.telefono)})</span>
+            </div>
+            <div class="text-xs muted">
+              ${escapeHtml(formatDate(cita.inicio))} · ${escapeHtml(formatTime(cita.inicio))}
+            </div>
+          </div>
+
+          <div class="stack-sm">
+            ${Array.from(groups.entries()).map(([category, items]) => `
+              <div class="wa-category-group">
+                <div class="wa-category-title">${escapeHtml(category)}</div>
+                <div class="wa-options-grid">
+                  ${items.map((item) => `
+                    <button
+                      type="button"
+                      class="btn btn-outline btn-sm wa-option-btn ${item.key === selectedKey ? 'active' : ''}"
+                      data-key="${escapeHtml(item.key)}"
+                    >
+                      ${escapeHtml(item.label)}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="form-group">
+            <label for="wa-msg-editor">Mensaje a enviar (puedes ajustarlo antes de abrir WhatsApp)</label>
+            <textarea id="wa-msg-editor" rows="5">${escapeHtml(initialMsg)}</textarea>
+          </div>
+
+          <div class="modal-footer">
+            ${fromDetailModal
+              ? '<button type="button" class="btn btn-outline" id="wa-back-btn">Volver a la cita</button>'
+              : '<button type="button" class="btn btn-outline" id="wa-close-btn">Cerrar</button>'
+            }
+            <a id="wa-send-anchor" href="${initialHref}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp">
+              Enviar por WhatsApp
+            </a>
+          </div>
+        </div>
+      `,
+      {
+        large: true,
+        onOpen: (body) => {
+          const msgEl = body.querySelector('#wa-msg-editor');
+          const sendAnchor = body.querySelector('#wa-send-anchor');
+          const optionBtns = body.querySelectorAll('.wa-option-btn');
+
+          function syncSendLink() {
+            const href = buildWhatsAppUrl(pac.telefono, msgEl.value.trim());
+            sendAnchor.setAttribute('href', href || '#');
+          }
+
+          optionBtns.forEach((btn) => {
+            btn.addEventListener('click', () => {
+              selectedKey = btn.dataset.key;
+              optionBtns.forEach((b) => b.classList.toggle('active', b === btn));
+              msgEl.value = buildWhatsAppMessageForCita({
+                config: clinicConfig,
+                key: selectedKey,
+                paciente: pac,
+                podologo: pod,
+                cita,
+              });
+              syncSendLink();
+            });
+          });
+
+          msgEl.addEventListener('input', syncSendLink);
+
+          body.querySelector('#wa-back-btn')?.addEventListener('click', () => {
+            openCitaDetailModal(cita);
+          });
+          body.querySelector('#wa-close-btn')?.addEventListener('click', closeModal);
+        },
+      }
+    );
   }
 
   async function loadAndRender() {
@@ -331,7 +424,7 @@ export async function renderAgenda(container) {
       const pac = pacientesMap.get(cita.paciente_id);
       const pod = podologosMap.get(cita.podologo_id);
       const st = STATUS_MAP[cita.estatus] || { label: cita.estatus, cls: 'badge-neutral' };
-      const waUrl = buildWhatsAppLinkForCita(cita);
+      const showWa = canSendWhatsApp(cita);
 
       return `
         <tr data-cita-id="${escapeHtml(cita.id)}">
@@ -361,7 +454,7 @@ export async function renderAgenda(container) {
               </button>
               <button type="button" class="btn btn-outline btn-sm btn-editar" data-id="${escapeHtml(cita.id)}">Editar</button>
               <a href="#historial?paciente=${encodeURIComponent(cita.paciente_id)}" class="btn btn-outline btn-sm">Expediente</a>
-              ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-sm" title="Enviar WhatsApp">WhatsApp</a>` : ''}
+              ${showWa ? `<button type="button" class="btn btn-whatsapp btn-sm btn-whatsapp-cita" data-id="${escapeHtml(cita.id)}" title="Enviar WhatsApp">WhatsApp</button>` : ''}
             </div>
           </td>
         </tr>
@@ -381,13 +474,20 @@ export async function renderAgenda(container) {
         if (cita) openCobroModal(cita);
       });
     });
+
+    tbodyEl.querySelectorAll('.btn-whatsapp-cita').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cita = citas.find((c) => c.id === btn.dataset.id);
+        if (cita) openWhatsAppSelectorModal(cita, { fromDetailModal: false });
+      });
+    });
   }
 
   function openCitaDetailModal(cita) {
     const pac = pacientesMap.get(cita.paciente_id);
     const pod = podologosMap.get(cita.podologo_id);
     const st = STATUS_MAP[cita.estatus] || { label: cita.estatus, cls: 'badge-neutral' };
-    const waUrl = buildWhatsAppLinkForCita(cita);
+    const showWa = canSendWhatsApp(cita);
 
     openModal(
       `Cita — ${pac?.nombre_completo || 'Paciente'}`,
@@ -438,7 +538,7 @@ export async function renderAgenda(container) {
 
           <div class="modal-footer">
             <a href="#historial?paciente=${encodeURIComponent(cita.paciente_id)}" class="btn btn-outline" id="det-expediente-btn">Expediente</a>
-            ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp">WhatsApp</a>` : ''}
+            ${showWa ? '<button type="button" class="btn btn-whatsapp" id="det-whatsapp-btn">WhatsApp</button>' : ''}
             <button type="button" class="btn btn-outline" id="det-edit-btn">Editar</button>
             <button type="button" class="btn btn-primary" id="det-cobro-btn">
               ${cita.pagada ? 'Ver Cobro' : 'Atender / Cobrar'}
@@ -449,6 +549,9 @@ export async function renderAgenda(container) {
       {
         onOpen: (body) => {
           body.querySelector('#det-expediente-btn').addEventListener('click', closeModal);
+          body.querySelector('#det-whatsapp-btn')?.addEventListener('click', () => {
+            openWhatsAppSelectorModal(cita, { fromDetailModal: true });
+          });
           body.querySelector('#det-edit-btn').addEventListener('click', () => {
             closeModal();
             openCitaModal(cita);
